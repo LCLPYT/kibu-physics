@@ -12,6 +12,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.Level;
 import work.lclpnet.kibu.physics.api.event.collision.ElementCollisionEvents;
 import work.lclpnet.kibu.physics.api.event.collision.PhysicsSpaceEvents;
+import work.lclpnet.kibu.physics.impl.Rayon;
 import work.lclpnet.kibu.physics.impl.bullet.collision.body.ElementRigidBody;
 import work.lclpnet.kibu.physics.impl.bullet.collision.body.TerrainRigidBody;
 import work.lclpnet.kibu.physics.impl.bullet.collision.space.cache.ChunkCache;
@@ -139,7 +140,11 @@ public class MinecraftSpace extends PhysicsSpace {
             }
 
             stepping = false;
-        }, getWorkerThread());
+        }, getWorkerThread()).whenComplete((_, error) -> {
+            if (error != null) {
+                Rayon.LOGGER.error("Failed to step physics space of level {}, its simulation is stopped", level.dimension().identifier(), error);
+            }
+        });
     }
 
     @Override

@@ -85,7 +85,8 @@ public final class ServerEventHandler {
     }
 
     public static void onLevelLoad(MinecraftServer server, ServerLevel level) {
-        var space = new MinecraftSpace(thread, level);
+        // bullet requires the space to be created by the thread that steps it
+        var space = thread.executeBlocking(() -> new MinecraftSpace(thread, level));
 
         space = PhysicsSpaceEvents.CREATE.invoker().createPhysicsSpace(thread, level, space);
 

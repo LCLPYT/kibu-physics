@@ -14,7 +14,8 @@ import work.lclpnet.kibu.physics.impl.bullet.thread.util.ClientUtil;
 
 import java.util.LinkedList;
 import java.util.Queue;
-import java.util.concurrent.Executor;
+import java.util.concurrent.*;
+import java.util.function.Supplier;
 
 /**
  * In order to access an instance of this, all you need is a {@link Level} or {@link ReentrantBlockableEventLoop} object.
@@ -27,6 +28,7 @@ import java.util.concurrent.Executor;
 public class PhysicsThread extends Thread implements Executor {
 
     private final Queue<Runnable> tasks = new LinkedList<>();
+    private final Queue<Runnable> blockingTasks = new LinkedList<>();
     private final Executor parentExecutor;
     private final Thread parentThread;
     private final LevelSupplier levelSupplier;
@@ -64,21 +66,64 @@ public class PhysicsThread extends Thread implements Executor {
                 Runnable task;
 
                 synchronized (tasks) {
-                    while (tasks.isEmpty() || ClientUtil.isPaused()) {
+                    while ((task = pollTask()) == null) {
                         tasks.wait();
 
                         if (!running) return;
                     }
-
-                    task = tasks.poll();
                 }
 
-                if (task != null) {
-                    task.run();
-                }
+                task.run();
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+    }
+
+    private Runnable pollTask() {
+        Runnable task = blockingTasks.poll();
+
+        if (task != null) return task;
+
+        return ClientUtil.isPaused() ? null : tasks.poll();
+    }
+
+    /**
+     * Runs a task on this thread and waits for its result.
+     * The task is executed before all tasks queued by {@link #execute}, even if the game is paused.
+     * @param task the task to run
+     * @return the result of the task
+     */
+    public <T> T executeBlocking(Supplier<T> task) {
+        if (Thread.currentThread() == this) {
+            return task.get();
+        }
+
+        var future = new CompletableFuture<T>();
+
+        synchronized (tasks) {
+            blockingTasks.add(() -> {
+                try {
+                    future.complete(task.get());
+                } catch (Throwable t) {
+                    future.completeExceptionally(t);
+                }
+            });
+            tasks.notifyAll();
+        }
+
+        while (true) {
+            try {
+                return future.get(1, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                // don't wait forever if the thread has died
+                if (!isAlive()) throw new IllegalStateException(getName() + " is not running", throwable);
+            } catch (ExecutionException e) {
+                throw new RuntimeException(e.getCause());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while waiting for " + getName(), e);
+            }
         }
     }
 
